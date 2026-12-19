@@ -1,34 +1,19 @@
 const express = require('express');
 const http = require('node:http');
 const path = require('node:path');
-const fs = require('node:fs');
 const { server: wisp } = require('@mercuryworkshop/wisp-js/server');
-
-// Robustly resolve Scramjet static assets directory
-let scramjetPath;
-try {
-  scramjetPath = require('@mercuryworkshop/scramjet/path').scramjetPath;
-} catch (e) { }
-
-if (!scramjetPath || !fs.existsSync(scramjetPath)) {
-  const candidate1 = path.join(__dirname, 'node_modules', '@mercuryworkshop', 'scramjet', 'dist');
-  const candidate2 = path.join(__dirname, 'node_modules', '@mercuryworkshop', 'scramjet');
-  if (fs.existsSync(candidate1)) {
-    scramjetPath = candidate1;
-  } else if (fs.existsSync(candidate2)) {
-    scramjetPath = candidate2;
-  } else {
-    console.error('[Error] Scramjet dist directory not found in node_modules!');
-  }
-}
-
-console.log('[Server] Serving Scramjet static assets from:', scramjetPath);
 
 const app = express();
 const PORT = process.env.PORT || 7860;
 const HOST = '0.0.0.0';
 
-// Global middleware: Service Worker scope + COOP / COEP credentialless
+const ultravioletPath = path.join(__dirname, 'node_modules', '@titaniumnetwork-dev', 'ultraviolet', 'dist');
+const bareMuxPath = path.join(__dirname, 'node_modules', '@mercuryworkshop', 'bare-mux', 'dist');
+const epoxyPath = path.join(__dirname, 'node_modules', '@mercuryworkshop', 'epoxy-transport', 'dist');
+
+console.log('[Server] Serving Ultraviolet assets from:', ultravioletPath);
+
+// Global Security & SW Scope headers
 app.use((req, res, next) => {
   res.setHeader('Service-Worker-Allowed', '/');
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
@@ -36,31 +21,29 @@ app.use((req, res, next) => {
   next();
 });
 
-// Serve service worker with no-cache headers
+// Serve root Service Worker with no-cache headers
 app.get('/sw.js', (req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   res.sendFile(path.join(__dirname, 'public', 'sw.js'));
 });
 
-// Serve bare-mux worker with no-cache headers
-app.get('/baremux/worker.js', (req, res) => {
+// Serve custom Ultraviolet Config if available in public directory
+app.get('/uv/uv.config.js', (req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-  res.sendFile(path.join(__dirname, 'node_modules', '@mercuryworkshop', 'bare-mux', 'dist', 'worker.js'));
+  res.sendFile(path.join(__dirname, 'public', 'uv', 'uv.config.js'));
 });
 
 // Serve static assets from dependencies
-if (scramjetPath) {
-  app.use('/scramjet/', express.static(scramjetPath));
-}
-app.use('/baremux/', express.static(path.join(__dirname, 'node_modules', '@mercuryworkshop', 'bare-mux', 'dist')));
-app.use('/epoxy/', express.static(path.join(__dirname, 'node_modules', '@mercuryworkshop', 'epoxy-transport', 'dist')));
+app.use('/uv/', express.static(ultravioletPath));
+app.use('/baremux/', express.static(bareMuxPath));
+app.use('/epoxy/', express.static(epoxyPath));
 
-// Serve public directory
+// Serve public static assets
 app.use(express.static(path.join(__dirname, 'public')));
 
 const server = http.createServer(app);
 
-// Handle Wisp WebSocket upgrades safely
+// Handle Wisp WebSocket upgrades
 server.on('upgrade', (req, socket, head) => {
   try {
     const reqUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
@@ -75,5 +58,6 @@ server.on('upgrade', (req, socket, head) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`Scramjet Web Proxy running at http://${HOST}:${PORT}`);
+  console.log(`Ultraviolet Proxy running at http://${HOST}:${PORT}`);
 });
+

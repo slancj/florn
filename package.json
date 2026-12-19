@@ -1,17 +1,16 @@
 {
   "name": "florn",
   "version": "1.0.0",
-  "description": "",
+  "description": "Ultra-fast Ultraviolet Web Proxy",
   "main": "index.js",
   "scripts": {
-    "start": "node index.js",
-    "postinstall": "node patch-epoxy.js"
+    "start": "node index.js"
   },
   "dependencies": {
     "@mercuryworkshop/bare-mux": "^2.1.9",
     "@mercuryworkshop/epoxy-transport": "^2.0.1",
-    "@mercuryworkshop/scramjet": "^2.0.0-alpha",
     "@mercuryworkshop/wisp-js": "^0.4.1",
+    "@titaniumnetwork-dev/ultraviolet": "^3.2.7",
     "express": "^5.2.1"
   }
 }

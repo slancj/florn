@@ -1,7 +1,5 @@
 import { BareMuxConnection } from "/baremux/index.mjs";
 
-let scramjet = null;
-let scramjetFrame = null;
 let loaderTimeout = null;
 
 const statusBadge = document.getElementById('statusBadge');
@@ -15,10 +13,10 @@ const browserAddressInput = document.getElementById('browserAddressInput');
 const proxyIframe = document.getElementById('proxyIframe');
 const iframeLoader = document.getElementById('iframeLoader');
 
-// Disable user navigation until proxy engine is initialized
+// Disable navigation inputs while initializing
 urlInput.disabled = true;
 launchBtn.disabled = true;
-urlInput.placeholder = 'Waiting for proxy to initialize...';
+urlInput.placeholder = 'Initializing Ultraviolet proxy...';
 
 // Toolbar buttons
 const btnHome = document.getElementById('btnHome');
@@ -27,13 +25,13 @@ const btnForward = document.getElementById('btnForward');
 const btnReload = document.getElementById('btnReload');
 const btnFullscreen = document.getElementById('btnFullscreen');
 
-// Loader control helpers
+// Loader helpers
 function showLoader() {
   iframeLoader.classList.remove('hidden');
   if (loaderTimeout) clearTimeout(loaderTimeout);
   loaderTimeout = setTimeout(() => {
     iframeLoader.classList.add('hidden');
-  }, 10000); // Auto-hide after 10s max
+  }, 10000);
 }
 
 function hideLoader() {
@@ -41,40 +39,16 @@ function hideLoader() {
   iframeLoader.classList.add('hidden');
 }
 
-// Ensure clean IndexedDB database schema for Scramjet
-async function ensureValidScramjetIDB() {
-  if (!('indexedDB' in window)) return;
-  return new Promise((resolve) => {
-    const checkReq = indexedDB.open('$scramjet');
-    checkReq.onsuccess = () => {
-      const db = checkReq.result;
-      if (db && !db.objectStoreNames.contains('config')) {
-        db.close();
-        console.warn('Scramjet IndexedDB missing config store, resetting database...');
-        const delReq = indexedDB.deleteDatabase('$scramjet');
-        delReq.onsuccess = resolve;
-        delReq.onerror = resolve;
-        delReq.onblocked = resolve;
-      } else {
-        db.close();
-        resolve();
-      }
-    };
-    checkReq.onerror = () => resolve();
-  });
-}
-
 // Initialize Proxy Engine
 async function initProxy() {
   try {
     statusText.textContent = 'Registering SW...';
 
-    // 1. Register Service Worker & ensure page is controlled
+    // 1. Register Service Worker
     if ('serviceWorker' in navigator) {
       await navigator.serviceWorker.register('/sw.js', { scope: '/' });
       await navigator.serviceWorker.ready;
 
-      // If SW is registered but not controlling this window yet, wait for claim or reload
       if (!navigator.serviceWorker.controller) {
         statusText.textContent = 'Activating worker...';
         await new Promise((resolve) => {
@@ -93,42 +67,7 @@ async function initProxy() {
 
     await connection.setTransport("/epoxy/index.mjs", [{ wisp: wispUrl }]);
 
-    statusText.textContent = 'Loading engine...';
-
-    // 3. Ensure valid IndexedDB schema
-    await ensureValidScramjetIDB();
-
-    // 4. Initialize Scramjet Controller
-    const { ScramjetController } = $scramjetLoadController();
-    scramjet = new ScramjetController({
-      prefix: "/scramjet/",
-      files: {
-        wasm: "/scramjet/scramjet.wasm.wasm",
-        all: "/scramjet/scramjet.all.js",
-        sync: "/scramjet/scramjet.sync.js",
-      },
-      flags: {
-        serviceworkers: true,
-      },
-    });
-
-    try {
-      await scramjet.init();
-    } catch (idbErr) {
-      console.warn('Scramjet IDB init failed, deleting $scramjet DB and retrying...', idbErr);
-      await new Promise((resolve) => {
-        const req = indexedDB.deleteDatabase('$scramjet');
-        req.onsuccess = resolve;
-        req.onerror = resolve;
-        req.onblocked = resolve;
-      });
-      await scramjet.init();
-    }
-
-    // 5. Create proxy browser frame
-    scramjetFrame = scramjet.createFrame(proxyIframe);
-
-    // Enable inputs when proxy engine is ready
+    // Enable navigation inputs once initialized
     urlInput.disabled = false;
     launchBtn.disabled = false;
     urlInput.placeholder = 'Search with DuckDuckGo or enter a URL (e.g. example.com)...';
@@ -136,7 +75,7 @@ async function initProxy() {
     statusBadge.classList.add('ready');
     statusText.textContent = 'Proxy Ready';
   } catch (err) {
-    console.error('Failed to initialize Scramjet:', err);
+    console.error('Failed to initialize Ultraviolet:', err);
     statusText.textContent = 'Init Error';
   }
 }
@@ -152,20 +91,22 @@ function formatUrl(query) {
   return 'https://duckduckgo.com/?q=' + encodeURIComponent(query);
 }
 
-// Launch URL in Proxy Frame
+// Launch URL via Ultraviolet Proxy
 function launchUrl(rawUrl) {
   const targetUrl = formatUrl(rawUrl);
 
-  if (!scramjetFrame) {
-    alert('Proxy is still initializing — please wait a moment and try again.');
+  if (!window.__uv$config) {
+    alert('Ultraviolet configuration is missing — please refresh the page.');
     return;
   }
+
+  const encodedUrl = __uv$config.prefix + __uv$config.encodeUrl(targetUrl);
 
   searchSection.classList.add('hidden');
   browserContainer.classList.remove('hidden');
   browserAddressInput.value = targetUrl;
   showLoader();
-  scramjetFrame.go(targetUrl);
+  proxyIframe.src = encodedUrl;
 }
 
 // Reset UI back to Search Launcher
@@ -185,7 +126,6 @@ searchForm.addEventListener('submit', (e) => {
   if (query) launchUrl(query);
 });
 
-// Interactive Address Bar inside Iframe View
 browserAddressInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
     e.preventDefault();
@@ -194,12 +134,17 @@ browserAddressInput.addEventListener('keydown', (e) => {
   }
 });
 
-// Hide loader when iframe finishes loading
+// Update address bar when iframe navigates
 proxyIframe.addEventListener('load', () => {
   hideLoader();
   try {
-    if (scramjetFrame && scramjetFrame.url) {
-      browserAddressInput.value = scramjetFrame.url.href;
+    const frameLocation = proxyIframe.contentWindow?.location.href;
+    if (frameLocation && frameLocation.includes(__uv$config.prefix)) {
+      const encodedPart = frameLocation.substring(frameLocation.indexOf(__uv$config.prefix) + __uv$config.prefix.length);
+      const decodedUrl = __uv$config.decodeUrl(encodedPart);
+      if (decodedUrl) {
+        browserAddressInput.value = decodedUrl;
+      }
     }
   } catch (e) { }
 });
@@ -216,20 +161,23 @@ document.querySelectorAll('.shortcut-card').forEach((card) => {
 btnHome.addEventListener('click', goHome);
 
 btnBack.addEventListener('click', () => {
-  if (scramjetFrame) scramjetFrame.back();
-  else proxyIframe.contentWindow?.history.back();
+  try {
+    proxyIframe.contentWindow?.history.back();
+  } catch (e) { }
   showLoader();
 });
 
 btnForward.addEventListener('click', () => {
-  if (scramjetFrame) scramjetFrame.forward();
-  else proxyIframe.contentWindow?.history.forward();
+  try {
+    proxyIframe.contentWindow?.history.forward();
+  } catch (e) { }
   showLoader();
 });
 
 btnReload.addEventListener('click', () => {
-  if (scramjetFrame) scramjetFrame.reload();
-  else proxyIframe.contentWindow?.location.reload();
+  try {
+    proxyIframe.contentWindow?.location.reload();
+  } catch (e) { }
   showLoader();
 });
 
@@ -245,3 +193,4 @@ btnFullscreen.addEventListener('click', () => {
 
 // Start proxy initialization on page load
 initProxy();
+
